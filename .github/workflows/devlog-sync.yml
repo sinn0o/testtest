@@ -1,0 +1,92 @@
+name: Sync devlog from PR
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki-push
+  cancel-in-progress: false
+
+jobs:
+  devlog-sync:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    env:
+      PR_BODY: ${{ github.event.pull_request.body }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      MERGED_AT: ${{ github.event.pull_request.merged_at }}
+    steps:
+      - name: Checkout wiki
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: wiki
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract devlog section from PR body
+        run: |
+          set -e
+          printf '%s' "$PR_BODY" > /tmp/body.txt
+
+          # "설계 결정 / 트러블슈팅" 섹션만 추출 (다음 ## 제목 전까지)
+          awk '
+            /^## 📝 설계 결정 \/ 트러블슈팅/ { capture=1; next }
+            /^## / { if (capture) exit }
+            capture { print }
+          ' /tmp/body.txt > /tmp/section.txt
+
+          # 안내용 HTML 주석을 제거한 뒤에도 내용이 남는지 확인
+          sed -E 's/<!--.*-->//g' /tmp/section.txt > /tmp/section_clean.txt
+          if ! grep -q '[^[:space:]]' /tmp/section_clean.txt; then
+            echo "SKIP=true" >> "$GITHUB_ENV"
+            echo "기록할 내용이 없어 건너뜁니다."
+            exit 0
+          fi
+          echo "SKIP=false" >> "$GITHUB_ENV"
+
+          DATE="$(date -u -d "$MERGED_AT" +%Y-%m-%d)"
+          TIME="$(date -u -d "$MERGED_AT" '+%Y-%m-%d %H:%M')"
+          echo "DEVLOG_DATE=$DATE" >> "$GITHUB_ENV"
+
+          {
+            cat /tmp/section.txt
+            echo ""
+            echo "- 출처: PR #$PR_NUMBER · @$PR_AUTHOR · $TIME UTC"
+            echo ""
+          } > /tmp/entry.txt
+
+      - name: Append to devlog page
+        if: env.SKIP == 'false'
+        working-directory: wiki
+        run: |
+          set -e
+          FILE="Devlog-${DEVLOG_DATE}.md"
+          if [ ! -f "$FILE" ]; then
+            printf '## Devlog %s\n\n' "$DEVLOG_DATE" > "$FILE"
+          fi
+          cat /tmp/entry.txt >> "$FILE"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "$FILE"
+          if git diff --cached --quiet; then
+            echo "변경 없음"
+            exit 0
+          fi
+          git commit -m "devlog: PR #${PR_NUMBER} 기록 추가"
+
+          BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+          git fetch origin "$BRANCH"
+          git rebase "origin/$BRANCH"
+          if ! git push; then
+            echo "push 충돌, 다시 받아서 한 번 더 시도합니다."
+            git fetch origin "$BRANCH"
+            git rebase "origin/$BRANCH"
+            git push
+          fi
