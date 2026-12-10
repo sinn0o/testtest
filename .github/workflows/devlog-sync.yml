@@ -46,9 +46,16 @@ jobs:
           extract_section "🛠️ 주요 변경 사항" > /tmp/changes.txt
           extract_section "📝 설계 결정 / 트러블슈팅" > /tmp/decisions.txt
 
-          # "설계 결정 / 트러블슈팅" 칸이 비어 있으면(안내 주석만 있으면) 기록 자체를 건너뜀
+          sed -E 's/<!--.*-->//g' /tmp/changes.txt > /tmp/changes_clean.txt
           sed -E 's/<!--.*-->//g' /tmp/decisions.txt > /tmp/decisions_clean.txt
-          if ! grep -q '[^[:space:]]' /tmp/decisions_clean.txt; then
+
+          HAS_CHANGES=false
+          grep -q '[^[:space:]]' /tmp/changes_clean.txt && HAS_CHANGES=true
+          HAS_DECISIONS=false
+          grep -q '[^[:space:]]' /tmp/decisions_clean.txt && HAS_DECISIONS=true
+
+          # 주요 변경 사항과 설계 결정/트러블슈팅이 둘 다 비어 있으면(안내 주석만 있으면) 기록을 건너뜀
+          if [ "$HAS_CHANGES" = false ] && [ "$HAS_DECISIONS" = false ]; then
             echo "SKIP=true" >> "$GITHUB_ENV"
             echo "기록할 내용이 없어 건너뜁니다."
             exit 0
@@ -59,15 +66,16 @@ jobs:
           TIME="$(date -u -d "$MERGED_AT" '+%Y-%m-%d %H:%M')"
           echo "DEVLOG_DATE=$DATE" >> "$GITHUB_ENV"
 
-          sed -E 's/<!--.*-->//g' /tmp/changes.txt > /tmp/changes_clean.txt
           {
-            if grep -q '[^[:space:]]' /tmp/changes_clean.txt; then
+            if [ "$HAS_CHANGES" = true ]; then
               echo "**주요 변경 사항**"
               awk 'NF{p=1} p' /tmp/changes_clean.txt
               echo ""
             fi
-            awk 'NF{p=1} p' /tmp/decisions_clean.txt
-            echo ""
+            if [ "$HAS_DECISIONS" = true ]; then
+              awk 'NF{p=1} p' /tmp/decisions_clean.txt
+              echo ""
+            fi
             echo "- 출처: PR #$PR_NUMBER · @$PR_AUTHOR · $TIME UTC"
             echo ""
           } > /tmp/entry.txt
