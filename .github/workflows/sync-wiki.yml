@@ -52,6 +52,11 @@ jobs:
             done
 
             printf '%s\n\n%s\n' "$BANNER" "$content" > "wiki/${page}.md"
+
+            # 이름 변환 전에 쓰던 옛 파일명이 남아있으면 정리 (Devlog 등 다른 페이지는 건드리지 않음)
+            if [ "$stem" != "$page" ]; then
+              rm -f "wiki/${stem}.md" "wiki/${stem}.md.md"
+            fi
           done
 
       - name: Commit and push
